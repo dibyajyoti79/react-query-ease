@@ -195,3 +195,5 @@ export const client = createApiClient({
 ```
 
 > Apply `createAuthInterceptor` to an instance only once. A second registration on the same instance is ignored, and a warning is logged in development.
+
+> One interceptor = one token source = one shared refresh. Reuse the same `createAuthInterceptor(...)` result for every client that shares tokens, so concurrent 401s across them trigger one `refreshTokens` call. Clients with separate token sources each get their own `createAuthInterceptor` call. Cross-tab locking isn't covered: let the server accept a concurrent refresh for a short grace window, or coordinate inside `refreshTokens` (e.g. `navigator.locks`).

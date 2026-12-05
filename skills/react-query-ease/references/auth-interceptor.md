@@ -165,6 +165,8 @@ export const api = createApiClient({
 
 Apply `createAuthInterceptor` once per instance. A second registration is ignored, with a dev-mode warning.
 
+One interceptor = one token source = one shared refresh: apply the same `createAuthInterceptor(...)` result to every client that shares tokens, and they share a single in-flight refresh. Give clients with separate token sources their own `createAuthInterceptor` call. Locking across browser tabs is not covered: let the server accept a concurrent refresh for a short grace window, or coordinate inside `refreshTokens` (e.g. `navigator.locks`).
+
 ## How Concurrency Coalescing Works
 
 When multiple requests get a 401 simultaneously:
