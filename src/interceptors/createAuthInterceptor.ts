@@ -79,6 +79,9 @@ export type AuthInterceptorOptions<
   /**
    * Reject a pending refresh after this many milliseconds, so requests
    * waiting on it fail instead of hanging. Set to `0` to disable.
+   * If the refresh still succeeds after timing out, its tokens are passed to
+   * `setTokens` (but not `onRefreshSuccess`), unless the current tokens
+   * changed in the meantime, e.g. `onRefreshFailure` cleared them.
    * Default: `30000`.
    */
   refreshTimeoutMs?: number;
@@ -86,11 +89,16 @@ export type AuthInterceptorOptions<
 
 const DEFAULT_REFRESH_TIMEOUT_MS = 30_000;
 
-const withTimeout = <T>(promise: Promise<T>, ms: number): Promise<T> => {
+const withTimeout = <T>(
+  promise: Promise<T>,
+  ms: number,
+  onTimeout?: () => void
+): Promise<T> => {
   if (!(ms > 0)) return promise;
 
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => {
+      onTimeout?.();
       reject(
         new Error(`Auth interceptor: token refresh timed out after ${ms}ms`)
       );
@@ -162,6 +170,34 @@ export const createAuthInterceptor = <
     return config;
   };
 
+  // A refresh that timed out may still succeed on the server. With rotating
+  // refresh tokens, the server has then already replaced the refresh token we
+  // hold, so dropping the result would make the next refresh reuse a spent
+  // token and could revoke the session. Store the late tokens, but only if
+  // nothing changed the tokens since this refresh started: if the app cleared
+  // them (logout in onRefreshFailure) or a newer refresh stored new ones,
+  // the late result is stale and is dropped.
+  const keepLateResult = (pending: Promise<TResult>, context: RefreshContext) => {
+    pending
+      .then(async (late) => {
+        if (!late?.accessToken) return;
+        const [accessToken, refreshToken] = await Promise.all([
+          resolveMaybePromise(getAccessToken()),
+          getRefreshToken ? resolveMaybePromise(getRefreshToken()) : null,
+        ]);
+        if (
+          (accessToken ?? null) !== context.accessToken ||
+          (refreshToken ?? null) !== context.refreshToken
+        ) {
+          return;
+        }
+        await setTokens?.(late);
+      })
+      // Nobody is waiting on this refresh any more; its failure was already
+      // reported through onRefreshFailure when it timed out.
+      .catch(() => {});
+  };
+
   const queueRefresh = async (error: AxiosError) => {
     if (!refreshPromise) {
       refreshPromise = (async () => {
@@ -174,9 +210,9 @@ export const createAuthInterceptor = <
           refreshToken: refreshToken ?? null,
           error,
         };
-        const result = await withTimeout(
-          refreshTokens(context),
-          refreshTimeoutMs
+        const pending = refreshTokens(context);
+        const result = await withTimeout(pending, refreshTimeoutMs, () =>
+          keepLateResult(pending, context)
         );
         if (!result?.accessToken) {
           throw new Error(

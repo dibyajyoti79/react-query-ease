@@ -343,7 +343,7 @@ api = createApiClient({
 });
 ```
 
-A pending refresh is rejected after `refreshTimeoutMs` (default `30000`; `0` disables it), so requests fail instead of hanging.
+A pending refresh is rejected after `refreshTimeoutMs` (default `30000`; `0` disables it), so requests fail instead of hanging. If that refresh still succeeds afterwards, its tokens are passed to `setTokens` (so a rotated refresh token isn't lost), unless your tokens changed in the meantime, for example because `onRefreshFailure` logged the user out.
 
 ### Options
 

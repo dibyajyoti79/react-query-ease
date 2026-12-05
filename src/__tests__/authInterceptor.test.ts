@@ -143,6 +143,85 @@ describe("createAuthInterceptor", () => {
     await expect(api.get("/me")).rejects.toThrow(/timed out after 20ms/);
   });
 
+  it("stores the tokens of a refresh that succeeds after timing out", async () => {
+    let token = "old";
+    let refreshToken = "r1";
+    let finishRefresh!: () => void;
+    const refreshDone = new Promise<void>((r) => (finishRefresh = r));
+    const { adapter } = createServer(() => "new");
+    // Rotating refresh tokens: the server has already replaced r1 when this
+    // slow refresh finishes, so dropping the result would strand the client.
+    const refreshTokens = vi.fn(async () => {
+      await refreshDone;
+      return { accessToken: "new", refreshToken: "r2" };
+    });
+    const onRefreshSuccess = vi.fn();
+    const onRefreshFailure = vi.fn();
+    const setTokens = vi.fn((t: { accessToken: string; refreshToken?: string | null }) => {
+      token = t.accessToken;
+      refreshToken = t.refreshToken!;
+    });
+    const api = createApiClient({
+      adapter,
+      configure: createAuthInterceptor({
+        getAccessToken: () => token,
+        getRefreshToken: () => refreshToken,
+        refreshTokens,
+        setTokens,
+        onRefreshSuccess,
+        onRefreshFailure,
+        refreshTimeoutMs: 20,
+      }),
+    });
+
+    await expect(api.get("/me")).rejects.toThrow(/timed out after 20ms/);
+    expect(onRefreshFailure).toHaveBeenCalledTimes(1);
+
+    finishRefresh();
+    await vi.waitFor(() => expect(setTokens).toHaveBeenCalledTimes(1));
+    expect(refreshToken).toBe("r2");
+    expect(onRefreshSuccess).not.toHaveBeenCalled();
+
+    // The next request uses the late tokens; no second refresh.
+    await expect(api.get("/me")).resolves.toBe("ok");
+    expect(refreshTokens).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops a late refresh result if the tokens were cleared after the timeout", async () => {
+    let token: string | null = "old";
+    let finishRefresh!: () => void;
+    const refreshDone = new Promise<void>((r) => (finishRefresh = r));
+    const { adapter } = createServer(() => "new");
+    let lateRefreshSettled!: () => void;
+    const lateSettled = new Promise<void>((r) => (lateRefreshSettled = r));
+    const refreshTokens = vi.fn(async () => {
+      await refreshDone;
+      setTimeout(lateRefreshSettled, 0);
+      return { accessToken: "new" };
+    });
+    const setTokens = vi.fn();
+    const api = createApiClient({
+      adapter,
+      configure: createAuthInterceptor({
+        getAccessToken: () => token,
+        refreshTokens,
+        setTokens,
+        // The app logs out when the refresh fails.
+        onRefreshFailure: () => {
+          token = null;
+        },
+        refreshTimeoutMs: 20,
+      }),
+    });
+
+    await expect(api.get("/me")).rejects.toThrow(/timed out after 20ms/);
+    finishRefresh();
+    await lateSettled;
+    await new Promise((r) => setTimeout(r, 0));
+    expect(setTokens).not.toHaveBeenCalled();
+    expect(token).toBeNull();
+  });
+
   it("warns and ignores a second registration on the same instance", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     let token = "old";

@@ -252,7 +252,7 @@ export const api = createApiClient({
 
 - **Refresh through the same client** with `skipAuth: true` on that request: `api.post("/auth/refresh", { refresh_token }, { skipAuth: true })`. Without it, the refresh call's own 401 waits on itself
 - `skipAuth: true` works on any request or stream that should go out without the token
-- A refresh that never settles is rejected after `refreshTimeoutMs` (default `30000`)
+- A refresh that never settles is rejected after `refreshTimeoutMs` (default `30000`). If it succeeds later, its tokens still go to `setTokens` unless the tokens changed meanwhile (e.g. cleared on logout)
 - Apply the interceptor once per client; a second registration is ignored
 - **One interceptor = one token source = one shared refresh.** Reuse the same `createAuthInterceptor(...)` result for every client that shares tokens (e.g. one client per backend service). Concurrent 401s across all of them then trigger a single `refreshTokens` call, which matters for servers that rotate refresh tokens and revoke the session on reuse. Clients with separate token sources each get their own `createAuthInterceptor` call (independent refreshes)
 - Token storage is up to the app (memory, localStorage, cookies, native secure storage, a state store). The interceptor only reads and writes tokens through `getAccessToken` / `getRefreshToken` / `refreshTokens` / `setTokens`

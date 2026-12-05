@@ -136,7 +136,7 @@ api = createApiClient({
 
 `skipAuth: true` works on any request, including `api.stream()` and `useStream`, whenever you want to send a request without the token. To skip whole groups of endpoints, use `shouldSkipAuth`.
 
-As a safety net, a refresh that never settles is rejected after `refreshTimeoutMs` (default `30000`, `0` disables it). The waiting requests then fail and `onRefreshFailure` runs, instead of everything hanging.
+As a safety net, a refresh that never settles is rejected after `refreshTimeoutMs` (default `30000`, `0` disables it). The waiting requests then fail and `onRefreshFailure` runs, instead of everything hanging. If the refresh succeeds after timing out, its tokens still go to `setTokens` (`onRefreshSuccess` isn't called), so a rotated refresh token isn't lost. That's skipped if the tokens changed in the meantime, e.g. `onRefreshFailure` cleared them.
 
 ---
 
