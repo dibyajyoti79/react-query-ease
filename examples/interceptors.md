@@ -136,7 +136,7 @@ api = createApiClient({
 
 `skipAuth: true` works on any request, including `api.stream()` and `useStream`, whenever you want to send a request without the token. To skip whole groups of endpoints, use `shouldSkipAuth`.
 
-As a safety net, a refresh that never settles is rejected after `refreshTimeoutMs` (default `30000`, `0` disables it). The waiting requests then fail and `onRefreshFailure` runs, instead of everything hanging.
+As a safety net, a refresh that never settles is rejected after `refreshTimeoutMs` (default `30000`, `0` disables it). The waiting requests then fail and `onRefreshFailure` runs, instead of everything hanging. If the refresh succeeds after timing out, its tokens still go to `setTokens` (`onRefreshSuccess` isn't called), so a rotated refresh token isn't lost. That's skipped if the tokens changed in the meantime, e.g. `onRefreshFailure` cleared them.
 
 ---
 
@@ -195,3 +195,5 @@ export const client = createApiClient({
 ```
 
 > Apply `createAuthInterceptor` to an instance only once. A second registration on the same instance is ignored, and a warning is logged in development.
+
+> One interceptor = one token source = one shared refresh. Reuse the same `createAuthInterceptor(...)` result for every client that shares tokens, so concurrent 401s across them trigger one `refreshTokens` call. Clients with separate token sources each get their own `createAuthInterceptor` call. Cross-tab locking isn't covered: let the server accept a concurrent refresh for a short grace window, or coordinate inside `refreshTokens` (e.g. `navigator.locks`).

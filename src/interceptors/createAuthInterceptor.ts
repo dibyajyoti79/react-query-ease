@@ -79,6 +79,9 @@ export type AuthInterceptorOptions<
   /**
    * Reject a pending refresh after this many milliseconds, so requests
    * waiting on it fail instead of hanging. Set to `0` to disable.
+   * If the refresh still succeeds after timing out, its tokens are passed to
+   * `setTokens` (but not `onRefreshSuccess`), unless the current tokens
+   * changed in the meantime, e.g. `onRefreshFailure` cleared them.
    * Default: `30000`.
    */
   refreshTimeoutMs?: number;
@@ -86,11 +89,16 @@ export type AuthInterceptorOptions<
 
 const DEFAULT_REFRESH_TIMEOUT_MS = 30_000;
 
-const withTimeout = <T>(promise: Promise<T>, ms: number): Promise<T> => {
+const withTimeout = <T>(
+  promise: Promise<T>,
+  ms: number,
+  onTimeout?: () => void
+): Promise<T> => {
   if (!(ms > 0)) return promise;
 
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => {
+      onTimeout?.();
       reject(
         new Error(`Auth interceptor: token refresh timed out after ${ms}ms`)
       );
@@ -108,11 +116,127 @@ const withTimeout = <T>(promise: Promise<T>, ms: number): Promise<T> => {
   });
 };
 
-export const createAuthInterceptor =
-  <TResult extends RefreshResult = RefreshResult>(
-    options: AuthInterceptorOptions<TResult>
-  ) =>
-  (instance: AxiosInstance) => {
+/**
+ * Creates an auth interceptor for one token source.
+ *
+ * Every Axios instance you apply the returned function to shares one
+ * in-flight refresh: when several clients get a 401 at once, `refreshTokens`
+ * runs once and all of them retry with the result. Clients with separate
+ * token sources should each get their own `createAuthInterceptor` call, which
+ * gives them independent refreshes.
+ */
+export const createAuthInterceptor = <
+  TResult extends RefreshResult = RefreshResult,
+>(
+  options: AuthInterceptorOptions<TResult>
+) => {
+  const {
+    getAccessToken,
+    getRefreshToken,
+    refreshTokens,
+    setTokens,
+    headerName = "Authorization",
+    formatToken = (token: string) => `Bearer ${token}`,
+    shouldSkipAuth,
+    shouldRefresh = defaultShouldRefresh,
+    onRefreshSuccess,
+    onRefreshFailure,
+    refreshTimeoutMs = DEFAULT_REFRESH_TIMEOUT_MS,
+  } = options;
+
+  const isAuthSkipped = (config: InternalAxiosRequestConfig) =>
+    config.skipAuth === true || !!shouldSkipAuth?.(config);
+
+  // One in-flight refresh per createAuthInterceptor() call, shared by every
+  // instance it is applied to. With rotating refresh tokens, a second
+  // concurrent refresh would reuse the refresh token and could revoke the
+  // session.
+  let refreshPromise: Promise<TResult> | null = null;
+
+  const attachAccessToken = async (
+    config: InternalAxiosRequestConfig
+  ): Promise<InternalAxiosRequestConfig> => {
+    if (isAuthSkipped(config)) {
+      return config;
+    }
+
+    const token = await resolveMaybePromise(getAccessToken());
+    (config as AuthRequestConfig).__sentAccessToken = token || null;
+    if (!token) {
+      return config;
+    }
+
+    ensureHeaders(config, headerName, formatToken(token));
+    return config;
+  };
+
+  // A refresh that timed out may still succeed on the server. With rotating
+  // refresh tokens, the server has then already replaced the refresh token we
+  // hold, so dropping the result would make the next refresh reuse a spent
+  // token and could revoke the session. Store the late tokens, but only if
+  // nothing changed the tokens since this refresh started: if the app cleared
+  // them (logout in onRefreshFailure) or a newer refresh stored new ones,
+  // the late result is stale and is dropped.
+  const keepLateResult = (pending: Promise<TResult>, context: RefreshContext) => {
+    pending
+      .then(async (late) => {
+        if (!late?.accessToken) return;
+        const [accessToken, refreshToken] = await Promise.all([
+          resolveMaybePromise(getAccessToken()),
+          getRefreshToken ? resolveMaybePromise(getRefreshToken()) : null,
+        ]);
+        if (
+          (accessToken ?? null) !== context.accessToken ||
+          (refreshToken ?? null) !== context.refreshToken
+        ) {
+          return;
+        }
+        await setTokens?.(late);
+      })
+      // Nobody is waiting on this refresh any more; its failure was already
+      // reported through onRefreshFailure when it timed out.
+      .catch(() => {});
+  };
+
+  const queueRefresh = async (error: AxiosError) => {
+    if (!refreshPromise) {
+      refreshPromise = (async () => {
+        const [accessToken, refreshToken] = await Promise.all([
+          resolveMaybePromise(getAccessToken()),
+          getRefreshToken ? resolveMaybePromise(getRefreshToken()) : null,
+        ]);
+        const context: RefreshContext = {
+          accessToken: accessToken ?? null,
+          refreshToken: refreshToken ?? null,
+          error,
+        };
+        const pending = refreshTokens(context);
+        const result = await withTimeout(pending, refreshTimeoutMs, () =>
+          keepLateResult(pending, context)
+        );
+        if (!result?.accessToken) {
+          throw new Error(
+            "Auth interceptor: refreshTokens resolved without an access token"
+          );
+        }
+
+        await setTokens?.(result);
+        await onRefreshSuccess?.(result);
+        return result;
+      })()
+        .catch(async (refreshError) => {
+          await onRefreshFailure?.(refreshError);
+          throw refreshError;
+        })
+        .finally(() => {
+          refreshPromise = null;
+        });
+    }
+
+    return refreshPromise;
+  };
+
+  return (instance: AxiosInstance) => {
     if (hasAuth(instance)) {
       devWarnOnce(
         "auth-registered-twice",
@@ -120,80 +244,6 @@ export const createAuthInterceptor =
       );
       return;
     }
-
-    const {
-      getAccessToken,
-      getRefreshToken,
-      refreshTokens,
-      setTokens,
-      headerName = "Authorization",
-      formatToken = (token: string) => `Bearer ${token}`,
-      shouldSkipAuth,
-      shouldRefresh = defaultShouldRefresh,
-      onRefreshSuccess,
-      onRefreshFailure,
-      refreshTimeoutMs = DEFAULT_REFRESH_TIMEOUT_MS,
-    } = options;
-
-    const isAuthSkipped = (config: InternalAxiosRequestConfig) =>
-      config.skipAuth === true || !!shouldSkipAuth?.(config);
-
-    let refreshPromise: Promise<TResult> | null = null;
-
-    const attachAccessToken = async (
-      config: InternalAxiosRequestConfig
-    ): Promise<InternalAxiosRequestConfig> => {
-      if (isAuthSkipped(config)) {
-        return config;
-      }
-
-      const token = await resolveMaybePromise(getAccessToken());
-      (config as AuthRequestConfig).__sentAccessToken = token || null;
-      if (!token) {
-        return config;
-      }
-
-      ensureHeaders(config, headerName, formatToken(token));
-      return config;
-    };
-
-    const queueRefresh = async (error: AxiosError) => {
-      if (!refreshPromise) {
-        refreshPromise = (async () => {
-          const [accessToken, refreshToken] = await Promise.all([
-            resolveMaybePromise(getAccessToken()),
-            getRefreshToken ? resolveMaybePromise(getRefreshToken()) : null,
-          ]);
-          const context: RefreshContext = {
-            accessToken: accessToken ?? null,
-            refreshToken: refreshToken ?? null,
-            error,
-          };
-          const result = await withTimeout(
-            refreshTokens(context),
-            refreshTimeoutMs
-          );
-          if (!result?.accessToken) {
-            throw new Error(
-              "Auth interceptor: refreshTokens resolved without an access token"
-            );
-          }
-
-          await setTokens?.(result);
-          await onRefreshSuccess?.(result);
-          return result;
-        })()
-          .catch(async (refreshError) => {
-            await onRefreshFailure?.(refreshError);
-            throw refreshError;
-          })
-          .finally(() => {
-            refreshPromise = null;
-          });
-      }
-
-      return refreshPromise;
-    };
 
     instance.interceptors.request.use(attachAccessToken);
 
@@ -216,7 +266,8 @@ export const createAuthInterceptor =
         config.__isRetryRequest = true;
 
         // Stale 401: the request went out with a token that has since been
-        // replaced (another request's refresh finished first). Retry with the
+        // replaced (a refresh started by another request, on this or any other
+        // instance using this interceptor, finished first). Retry with the
         // current token instead of refreshing again, which would needlessly
         // spend a rotating refresh token.
         if (!refreshPromise) {
@@ -232,3 +283,4 @@ export const createAuthInterceptor =
       }
     );
   };
+};

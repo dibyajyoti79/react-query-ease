@@ -317,6 +317,10 @@ export const secureApi = createApiClient({
 ```
 
 `createAuthInterceptor` wires up access-token headers, coalesces simultaneous refreshes, retries queued requests with the fresh token, and allows you to plug in logout/error handling via the options object.
+
+One interceptor = one token source = one shared refresh. Apply the same `createAuthInterceptor(...)` result to every client that uses the same tokens (for example, one client per backend service), and concurrent 401s across all of them trigger a single `refreshTokens` call. Clients with separate token sources should each get their own `createAuthInterceptor` call. The interceptor never reads or writes storage itself: tokens go through your `getAccessToken` / `getRefreshToken` / `refreshTokens` / `setTokens` callbacks, wherever they live.
+
+The shared refresh covers one page. It doesn't lock across browser tabs. If tabs share tokens, have the server accept a concurrent refresh for a short grace window, or coordinate inside `refreshTokens` (for example with `navigator.locks.request("auth-refresh", ...)`).
 If your refresh call goes through the same client, mark it with `skipAuth: true`. Otherwise its own 401 would wait on the refresh that is already running:
 
 ```ts
@@ -339,7 +343,7 @@ api = createApiClient({
 });
 ```
 
-A pending refresh is rejected after `refreshTimeoutMs` (default `30000`; `0` disables it), so requests fail instead of hanging.
+A pending refresh is rejected after `refreshTimeoutMs` (default `30000`; `0` disables it), so requests fail instead of hanging. If that refresh still succeeds afterwards, its tokens are passed to `setTokens` (so a rotated refresh token isn't lost), unless your tokens changed in the meantime, for example because `onRefreshFailure` logged the user out.
 
 ### Options
 
