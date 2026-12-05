@@ -254,6 +254,16 @@ export const api = createApiClient({
 - `skipAuth: true` works on any request or stream that should go out without the token
 - A refresh that never settles is rejected after `refreshTimeoutMs` (default `30000`)
 - Apply the interceptor once per client; a second registration is ignored
+- **One interceptor = one token source = one shared refresh.** Reuse the same `createAuthInterceptor(...)` result for every client that shares tokens (e.g. one client per backend service). Concurrent 401s across all of them then trigger a single `refreshTokens` call, which matters for servers that rotate refresh tokens and revoke the session on reuse. Clients with separate token sources each get their own `createAuthInterceptor` call (independent refreshes)
+- Token storage is up to the app (memory, localStorage, cookies, native secure storage, a state store). The interceptor only reads and writes tokens through `getAccessToken` / `getRefreshToken` / `refreshTokens` / `setTokens`
+- Cross-tab locking isn't covered: if tabs share tokens, let the server accept a concurrent refresh for a short grace window, or coordinate inside `refreshTokens` (e.g. `navigator.locks`)
+
+```ts
+// Several services, one token source: share one interceptor (one refresh)
+const auth = createAuthInterceptor({ getAccessToken, getRefreshToken, refreshTokens });
+export const usersApi = createApiClient({ baseURL: "https://users.example.com", configure: auth });
+export const billingApi = createApiClient({ baseURL: "https://billing.example.com", configure: auth });
+```
 
 See `references/auth-interceptor.md` for all options and chaining multiple interceptors.
 

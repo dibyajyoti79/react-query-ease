@@ -169,11 +169,12 @@ One interceptor = one token source = one shared refresh: apply the same `createA
 
 ## How Concurrency Coalescing Works
 
-When multiple requests get a 401 simultaneously:
+When multiple requests get a 401 simultaneously, on one client or on several clients that share the same `createAuthInterceptor(...)` result:
 
-1. First 401 triggers a refresh; sets an in-flight promise
+1. First 401 triggers a refresh; sets an in-flight promise shared by every client using that interceptor
 2. All subsequent 401s queue behind that same promise (no duplicate refresh calls)
-3. Once refresh resolves, all queued requests retry with the new token
+3. Once refresh resolves, `setTokens` and `onRefreshSuccess` run once, and all queued requests retry with the new token
 4. If refresh fails, or doesn't settle within `refreshTimeoutMs`, all queued requests reject and `onRefreshFailure` fires once
+5. A late 401 that arrives after the refresh finished is retried with the current token, without a second refresh, if `getAccessToken()` now returns a different token than the request was sent with. In cookie mode (`getAccessToken` returns `null`), a late 401 may start one more refresh, which uses the new cookie
 
-This works for both Axios requests (`useQuery`/`useMutation`) and native Fetch streaming (`useStream`).
+Separate `createAuthInterceptor` calls have independent in-flight refreshes. This works for both Axios requests (`useQuery`/`useMutation`) and streams (`useStream`, `api.stream()`), since streams go through the same Axios instance.
