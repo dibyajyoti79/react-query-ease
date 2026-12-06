@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.1
+
+### Bug fixes
+
+- **One auth interceptor now shares one refresh across every client it's applied to.** Before, the refresh lock lived on each Axios instance, so applying one `createAuthInterceptor(...)` to several clients (for example one per backend service) gave each client its own lock. When the access token expired and two clients got a 401 at the same time, `refreshTokens` ran twice with the same refresh token. Servers that rotate refresh tokens treat that as reuse and revoke the session, which logged users out. Now every instance built from one `createAuthInterceptor(...)` call waits on the same in-flight refresh. `setTokens`, `onRefreshSuccess` and `onRefreshFailure` run once per refresh, and every queued request retries with the new token or rejects with the refresh error. Separate `createAuthInterceptor` calls still have independent locks, so give each token source its own call. No API changes.
+- **A refresh that succeeds after `refreshTimeoutMs` no longer loses its tokens.** The timeout rejected the waiting requests but threw away the result if the server call finished later. With rotating refresh tokens the server had already replaced the refresh token, so the next refresh reused a spent one and could revoke the session. The late tokens are now passed to `setTokens` (`onRefreshSuccess` isn't called, since the requests already failed). If the tokens changed in the meantime, for example because `onRefreshFailure` cleared them on logout, the late result is dropped so it can't log the user back in.
+- Locking across browser tabs is still out of scope. If tabs share tokens, let the server accept a concurrent refresh for a short grace window, or coordinate inside `refreshTokens` (for example with `navigator.locks`).
+
 ## 1.0.0
 
 The first stable release. From here on, breaking changes only come with a new major version. 1.0 supports TanStack Query v5 only (tested from 5.0.0 to the latest, 5.108.4), and removes the compatibility code that was scheduled for removal in 1.0.
