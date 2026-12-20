@@ -310,6 +310,22 @@ One interceptor = one token source = one shared refresh. Apply the same `createA
 
 If your server issues only an access token, leave out `refreshTokens` and pass `onUnauthorized` to log the user out. If it also sends `401` when a user has no access to a feature, use `isUnauthorized` to tell the two apart.
 
+If your server keeps the login in cookies, pass `cookieAuth: true`. There are no tokens to read or attach, and `refreshTokens` only has to renew the cookie:
+
+```ts
+export const api = createApiClient({
+  baseURL: "https://api.example.com",
+  withCredentials: true, // send cookies to another origin
+  configure: createAuthInterceptor({
+    cookieAuth: true,
+    refreshTokens: async () => {
+      await api.post("/auth/refresh", {}, { skipAuth: true });
+    },
+    onRefreshFailure: () => window.location.assign("/login"),
+  }),
+});
+```
+
 The shared refresh covers one page. It doesn't lock across browser tabs. If tabs share tokens, have the server accept a concurrent refresh for a short grace window, or coordinate inside `refreshTokens` (for example with `navigator.locks.request("auth-refresh", ...)`).
 If your refresh call goes through the same client, mark it with `skipAuth: true`. Otherwise its own 401 would wait on the refresh that is already running:
 

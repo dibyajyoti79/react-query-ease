@@ -262,8 +262,8 @@ describe("createAuthInterceptor", () => {
       const results = await Promise.allSettled([api.get("/a"), api.get("/b")]);
 
       expect(results).toMatchObject([
-        { status: "rejected", reason: { response: { status: 401 } } },
-        { status: "rejected", reason: { response: { status: 401 } } },
+        { status: "rejected", reason: { response: { status: 401 }, config: { url: "/a" } } },
+        { status: "rejected", reason: { response: { status: 401 }, config: { url: "/b" } } },
       ]);
       expect(onUnauthorized).toHaveBeenCalledTimes(1);
       expect(calls).toHaveLength(2);
@@ -289,7 +289,7 @@ describe("createAuthInterceptor", () => {
     it("only calls onUnauthorized when isUnauthorized matches", async () => {
       const { adapter } = createMockAdapter((config) => ({
         status: 401,
-        data: { code: config.url === "/expired" ? "TOKEN_EXPIRED" : "NO_ACCESS" },
+        data: { code: config.url?.startsWith("/expired") ? "TOKEN_EXPIRED" : "NO_ACCESS" },
       }));
       const onUnauthorized = vi.fn();
       const api = createApiClient({
@@ -308,6 +308,108 @@ describe("createAuthInterceptor", () => {
 
       await expect(api.get("/expired")).rejects.toThrow(/401/);
       expect(onUnauthorized).toHaveBeenCalledTimes(1);
+
+      const results = await Promise.allSettled([api.get("/expired"), api.get("/expired?x")]);
+      expect(results).toMatchObject([
+        { reason: { config: { url: "/expired" } } },
+        { reason: { config: { url: "/expired?x" } } },
+      ]);
+      expect(onUnauthorized).toHaveBeenCalledTimes(2);
     });
+  });
+});
+
+/** Server that accepts a request only while its session cookie is fresh. */
+const createCookieServer = () => {
+  const session = { fresh: false };
+  const server = createMockAdapter(() =>
+    session.fresh ? { data: "ok" } : { status: 401 }
+  );
+  return { ...server, session };
+};
+
+describe("createAuthInterceptor with cookieAuth", () => {
+  it("refreshes once and retries without an Authorization header", async () => {
+    const { adapter, calls, session } = createCookieServer();
+    const refreshTokens = vi.fn(async () => {
+      session.fresh = true;
+    });
+    const onRefreshSuccess = vi.fn();
+    const api = createApiClient({
+      adapter,
+      configure: createAuthInterceptor({
+        cookieAuth: true,
+        refreshTokens,
+        onRefreshSuccess,
+      }),
+    });
+
+    const results = await Promise.all([api.get("/a"), api.get("/b")]);
+    expect(results).toEqual(["ok", "ok"]);
+    expect(refreshTokens).toHaveBeenCalledTimes(1);
+    expect(onRefreshSuccess).toHaveBeenCalledTimes(1);
+    expect(calls.map((c) => header(c, "Authorization"))).toEqual(
+      calls.map(() => undefined)
+    );
+  });
+
+  it("does not refresh again for a 401 that lands after a refresh finished", async () => {
+    let fresh = false;
+    let slowCalls = 0;
+    let releaseSlow!: () => void;
+    const slowGate = new Promise<void>((r) => (releaseSlow = r));
+    const { adapter } = createMockAdapter(async (config) => {
+      // The first /slow was sent with the old cookie; its 401 arrives late.
+      if (config.url === "/slow" && slowCalls++ === 0) {
+        await slowGate;
+        return { status: 401 };
+      }
+      return fresh ? { data: "ok" } : { status: 401 };
+    });
+    const refreshTokens = vi.fn(async () => {
+      fresh = true;
+    });
+    const api = createApiClient({
+      adapter,
+      configure: createAuthInterceptor({ cookieAuth: true, refreshTokens }),
+    });
+
+    const slow = api.get("/slow");
+    await expect(api.get("/fast")).resolves.toBe("ok");
+    releaseSlow();
+    await expect(slow).resolves.toBe("ok");
+    expect(refreshTokens).toHaveBeenCalledTimes(1);
+  });
+
+  it("calls onRefreshFailure when the refresh rejects", async () => {
+    const { adapter } = createCookieServer();
+    const onRefreshFailure = vi.fn();
+    const api = createApiClient({
+      adapter,
+      configure: createAuthInterceptor({
+        cookieAuth: true,
+        refreshTokens: async () => {
+          throw new Error("session ended");
+        },
+        onRefreshFailure,
+      }),
+    });
+
+    await expect(api.get("/me")).rejects.toThrow("session ended");
+    expect(onRefreshFailure).toHaveBeenCalledTimes(1);
+  });
+
+  it("calls onUnauthorized without refreshTokens", async () => {
+    const { adapter } = createCookieServer();
+    const onUnauthorized = vi.fn();
+    const api = createApiClient({
+      adapter,
+      configure: createAuthInterceptor({ cookieAuth: true, onUnauthorized }),
+    });
+
+    await expect(api.get("/me")).rejects.toMatchObject({
+      response: { status: 401 },
+    });
+    expect(onUnauthorized).toHaveBeenCalledTimes(1);
   });
 });

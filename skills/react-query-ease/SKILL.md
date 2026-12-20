@@ -251,6 +251,7 @@ export const api = createApiClient({
 `createAuthInterceptor` coalesces concurrent 401s into one refresh, retries queued requests with the fresh token, and covers both Axios requests and `useStream` calls.
 
 - **No refresh token?** Leave out `refreshTokens` and pass `onUnauthorized` for logout. Add `isUnauthorized` if the server also sends `401` when a user has no access to a feature
+- **Cookie auth?** Pass `cookieAuth: true` and no token callbacks; `refreshTokens` only renews the cookie and returns nothing
 - **Refresh through the same client** with `skipAuth: true` on that request: `api.post("/auth/refresh", { refresh_token }, { skipAuth: true })`. Without it, the refresh call's own 401 waits on itself
 - `skipAuth: true` works on any request or stream that should go out without the token
 - A refresh that never settles is rejected after `refreshTimeoutMs` (default `30000`). If it succeeds later, its tokens still go to `setTokens` unless the tokens changed meanwhile (e.g. cleared on logout)

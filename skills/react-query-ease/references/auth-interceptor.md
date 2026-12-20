@@ -6,9 +6,10 @@ Built-in utility that wires up Bearer token auth on every request, coalesces con
 
 | Option | Type | Required | Description |
 |--------|------|----------|-------------|
-| `getAccessToken` | `() => string \| null \| Promise<string \| null>` | Yes | Returns current access token |
+| `cookieAuth` | `boolean` | No | The login is kept in cookies: no token is read or attached |
+| `getAccessToken` | `() => string \| null \| Promise<string \| null>` | Unless `cookieAuth` | Returns current access token |
 | `getRefreshToken` | `() => string \| null \| Promise<string \| null>` | No | Returns current refresh token |
-| `refreshTokens` | `(ctx: { refreshToken, error }) => Promise<{ accessToken, refreshToken? }>` | No | Async refresh routine; **must return `{ accessToken }`**. Leave out if there is no refresh token |
+| `refreshTokens` | `(ctx: { refreshToken, error }) => Promise<{ accessToken, refreshToken? }>` | No | Async refresh routine; **must return `{ accessToken }`** (with `cookieAuth`, resolves with nothing). Leave out if there is no refresh token |
 | `setTokens` | `(tokens) => void \| Promise<void>` | No | Persist tokens after refresh |
 | `headerName` | `string` | No | Auth header name (default: `"Authorization"`) |
 | `formatToken` | `(token: string) => string` | No | Token formatter (default: `t => "Bearer " + t`) |
@@ -176,6 +177,28 @@ const auth = createAuthInterceptor({
 
 In this mode `shouldRefresh` and `onRefreshFailure` are ignored.
 
+## Cookie auth
+
+If the server keeps the login in cookies, pass `cookieAuth: true`. The token options (`getAccessToken`, `getRefreshToken`, `setTokens`, `headerName`, `formatToken`) are not used, and `refreshTokens` only has to renew the cookie. Without `refreshTokens`, a `401` runs `onUnauthorized`.
+
+```typescript
+const auth = createAuthInterceptor({
+  cookieAuth: true,
+  refreshTokens: async () => {
+    await api.post("/auth/refresh", {}, { skipAuth: true });
+  },
+  onRefreshFailure: () => {
+    window.location.assign("/login");
+  },
+});
+
+export const api = createApiClient({
+  baseURL: "https://api.example.com",
+  withCredentials: true,
+  configure: auth,
+});
+```
+
 ## Chaining Multiple Interceptors
 
 Use the `configure` callback to apply multiple interceptors in order:
@@ -231,6 +254,6 @@ When multiple requests get a 401 simultaneously, on one client or on several cli
 2. All subsequent 401s queue behind that same promise (no duplicate refresh calls)
 3. Once refresh resolves, `setTokens` and `onRefreshSuccess` run once, and all queued requests retry with the new token
 4. If refresh fails, or doesn't settle within `refreshTimeoutMs`, all queued requests reject and `onRefreshFailure` fires once. A refresh that succeeds after timing out still passes its tokens to `setTokens` (not `onRefreshSuccess`), unless the tokens changed in the meantime (e.g. cleared on logout)
-5. A late 401 that arrives after the refresh finished is retried with the current token, without a second refresh, if `getAccessToken()` now returns a different token than the request was sent with. In cookie mode (`getAccessToken` returns `null`), a late 401 may start one more refresh, which uses the new cookie
+5. A late 401 that arrives after the refresh finished is retried with the current token, without a second refresh, if `getAccessToken()` now returns a different token than the request was sent with. With `cookieAuth`, it is retried without a second refresh if one succeeded after the request was sent
 
 Separate `createAuthInterceptor` calls have independent in-flight refreshes. This works for both Axios requests (`useQuery`/`useMutation`) and streams (`useStream`, `api.stream()`), since streams go through the same Axios instance.
