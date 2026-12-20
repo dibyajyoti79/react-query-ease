@@ -55,7 +55,7 @@
     "type": "git",
     "url": "git+https://github.com/dibyajyoti79/react-query-ease.git"
   },
-  "homepage": "https://github.com/dibyajyoti79/react-query-ease#readme",
+  "homepage": "https://react-query-ease.vercel.app",
   "bugs": {
     "url": "https://github.com/dibyajyoti79/react-query-ease/issues"
   },
