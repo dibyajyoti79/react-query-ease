@@ -262,15 +262,16 @@ Outside of hooks, every client also has plain request helpers. Each one resolves
 |---|---|
 | `api.get(url, config?)` | Same as Axios |
 | `api.delete(url, config?)` | Same as Axios. A body goes in `config.data` |
-| `api.post` / `api.put` / `api.patch` | `(url, data, config)`, the Axios form, **or** `(url, config)` with the body in `config.data` |
+| `api.post` / `api.put` / `api.patch` | `(url, data, config)`, like Axios. `data` and `config` are optional. |
 | `api.request(config)` | Any request |
 
 ```ts
-await api.post("/todos", { title: "Buy milk" }, { timeout: 5000 }); // Axios form
-await api.post("/todos", { data: { title: "Buy milk" } });          // config form
+await api.post("/todos", { title: "Buy milk" });
+await api.post("/todos", { title: "Buy milk" }, { timeout: 5000 }); // with config
+await api.post("/logout", {}, { timeout: 5000 });                   // no body: pass {}
 ```
 
-> **Watch out:** with only two arguments, the second one is the **config**, not the body. `api.post("/todos", { title })` sends no body. TypeScript flags this, and in development the client logs a warning. Use the 3-argument form, or put the body in `data`.
+> **Upgrading to 1.2.0:** the second argument is now always the body. Change `api.post(url, { data })` to `api.post(url, data)`, and `api.post(url, config)` to `api.post(url, {}, config)`.
 
 ### Built-in auth interceptor helper
 
@@ -358,10 +359,13 @@ A pending refresh is rejected after `refreshTimeoutMs` (default `30000`; `0` dis
 | `paramsInKey` | `createApiClient`, `useQuery` | `true` | Appends `params` to the query key, so each set of params is cached separately. Queries without `params` are unaffected. |
 | `cancelable` | `createApiClient` | `true` | Passes React Query's `AbortSignal` to Axios, so `cancelQueries()` and unmounting abort in-flight requests. |
 | `axios` | `useQuery`, `useMutation` | — | Axios config merged last. Use it for any Axios option you want to set explicitly. |
-| `keyToInvalidate` | `useMutation` | — | Keys to invalidate after success: a key, a string, an array of them, or `(data, variables) => keys`. |
+| `keyToInvalidate` | `useMutation` | — | Keys to invalidate after success: a string, a list of keys, or `(data, variables) => keys`. An array is always a list, so a key with more than one part needs its own brackets: `[["billing", "invoices"]]`. |
 | `body` | `useMutation` | — | `(variables) => body`. Builds the request body. Without it, variables are sent as the body (except for `GET`/`HEAD`) unless `data` is set. |
 | `skipAuth` | any request, `stream()` | `false` | Skips the auth interceptor: no token is attached and a 401 doesn't trigger a refresh. |
 | `refreshTimeoutMs` | `createAuthInterceptor` | `30000` | Rejects a refresh that takes longer than this. |
+| `cookieAuth` | `createAuthInterceptor` | `false` | The login is kept in cookies: no token is read or attached, and `refreshTokens` only renews the cookie. |
+| `onUnauthorized` | `createAuthInterceptor` | — | Without `refreshTokens`: runs once when requests fail with an ended login. Use it for logout. |
+| `isUnauthorized` | `createAuthInterceptor` | any `401` | Without `refreshTokens`: decides which errors mean the login ended. |
 
 ### Claude Code skill
 

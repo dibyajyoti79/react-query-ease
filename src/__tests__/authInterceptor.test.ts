@@ -117,7 +117,7 @@ describe("createAuthInterceptor", () => {
       configure: createAuthInterceptor({
         getAccessToken: () => token,
         refreshTokens: () =>
-          api.post<{ accessToken: string }>("/refresh", { skipAuth: true }),
+          api.post<{ accessToken: string }>("/refresh", {}, { skipAuth: true }),
         setTokens: (t) => {
           token = t.accessToken;
         },

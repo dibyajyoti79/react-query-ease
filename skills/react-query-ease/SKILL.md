@@ -1,6 +1,6 @@
 ---
 name: react-query-ease
-description: Sets up react-query-ease — a typed Axios + React Query wrapper — with API clients, typed useQuery/useMutation hooks, auto-invalidation, auth token refresh, and streaming hooks. Use this skill whenever the user asks about data fetching, API client setup, React Query, Axios, token refresh, auth interceptors, streaming/SSE hooks, or typed HTTP hooks in React or Next.js — even if they don't mention "react-query-ease" by name. Also use it for prefetching, Next.js SSR with HydrationBoundary, useSuspenseQuery / useQueries with typed API calls, and typing React Query errors as AxiosError. Trigger on phrases like "set up API calls", "how do I fetch data in Next.js", "React Query setup", "Axios interceptor", "refresh token logic", "typed fetch hook", "useQuery hook", "useMutation hook", "streaming response React", "SSE hook", or "API client TypeScript".
+description: Sets up react-query-ease — a typed Axios + React Query wrapper — with API clients, typed useQuery/useMutation hooks, auto-invalidation, auth token refresh, cookie-based login, and streaming hooks. Use this skill whenever the user asks about data fetching, API client setup, React Query, Axios, token refresh, auth interceptors, HTTP-only cookie auth, logging out on a 401, streaming/SSE hooks, or typed HTTP hooks in React or Next.js — even if they don't mention "react-query-ease" by name. Also use it for prefetching, Next.js SSR with HydrationBoundary, useSuspenseQuery / useQueries with typed API calls, and typing React Query errors as AxiosError. Trigger on phrases like "set up API calls", "how do I fetch data in Next.js", "React Query setup", "Axios interceptor", "refresh token logic", "redirect to login on 401", "cookie session auth", "typed fetch hook", "useQuery hook", "useMutation hook", "streaming response React", "SSE hook", or "API client TypeScript".
 license: MIT
 ---
 
@@ -90,11 +90,12 @@ Outside hooks, each client has `get`, `post`, `put`, `patch`, `delete` and `requ
 
 ```ts
 await api.get("/todos", { params: { page: 2 } });
-await api.post("/todos", { title: "Buy milk" }, { timeout: 5000 }); // (url, data, config), like Axios
-await api.post("/todos", { data: { title: "Buy milk" } });          // (url, config) also works
+await api.post("/todos", { title: "Buy milk" });                    // (url, data, config), like Axios
+await api.post("/todos", { title: "Buy milk" }, { timeout: 5000 }); // config is optional
+await api.post("/logout", {}, { timeout: 5000 });                   // no body: pass {}
 ```
 
-With **two** arguments, the second is the **config**. `api.post("/todos", { title })` sends no body (TypeScript flags it, and a dev-mode warning is logged). Prefer the 3-argument form for `post`, `put` and `patch`.
+The second argument of `post`, `put` and `patch` is always the **body**. When there's no body but you need a config, pass `{}` as the body. Before 1.2.0, a two-argument call treated the second argument as the config.
 
 ## useQuery
 
@@ -198,7 +199,7 @@ export const useUpdateTodo = () => {
 
 - If `data` is not set, mutation variables become the request body automatically (except for `GET`/`HEAD`). `DELETE` sends them too; add `body: () => undefined` when the id is only in the URL
 - `body: (variables) => ...` — build the request body yourself, e.g. `body: ({ id, ...rest }) => rest`
-- `keyToInvalidate` accepts a single key, a string, or an array of keys/strings — e.g. `keyToInvalidate: [["todos"], ["stats"]]` to bust multiple caches at once
+- `keyToInvalidate` takes a string or a list of keys. An array is always read as a list, each item one key: `["todos"]` is the key `["todos"]`, and `[["todos"], ["stats"]]` busts two caches. A key with more than one part needs its own brackets: `[["billing", "invoices"]]`. Writing `["billing", "invoices"]` invalidates `["billing"]` and `["invoices"]`
 - `keyToInvalidate` can also be a function of the response and variables — e.g. `keyToInvalidate: (todo, vars) => [["todos", vars.id], ["lists", todo.listId]]`
 - All React Query mutation options (`onSuccess`, `onError`, `onSettled`, `retry`) pass through
 

@@ -7,7 +7,7 @@ This guide details how to configure production-grade request/response intercepto
 ## 1. Production Auth Interceptor Setup
 
 The package ships with a built-in `createAuthInterceptor` utility that handles:
-1. Attaching authorization headers to outgoing Axios and native Fetch streaming requests.
+1. Attaching authorization headers to outgoing requests, streams included (they go through the same Axios instance).
 2. Intercepting `401 Unauthorized` errors.
 3. Coalescing concurrent 401s into a single token refresh promise (preventing multiple duplicate token refreshes).
 4. Retrying all queued pending requests once the token is successfully refreshed.
@@ -137,6 +137,63 @@ api = createApiClient({
 `skipAuth: true` works on any request, including `api.stream()` and `useStream`, whenever you want to send a request without the token. To skip whole groups of endpoints, use `shouldSkipAuth`.
 
 As a safety net, a refresh that never settles is rejected after `refreshTimeoutMs` (default `30000`, `0` disables it). The waiting requests then fail and `onRefreshFailure` runs, instead of everything hanging. If the refresh succeeds after timing out, its tokens still go to `setTokens` (`onRefreshSuccess` isn't called), so a rotated refresh token isn't lost. That's skipped if the tokens changed in the meantime, e.g. `onRefreshFailure` cleared them.
+
+### Without a refresh token
+
+If your server issues only an access token, leave out `refreshTokens`. A 401 then calls `onUnauthorized`, once for requests that fail at the same time, and each request still fails with its own 401 error. Without `refreshTokens`, `shouldRefresh` and `onRefreshFailure` are ignored.
+
+```typescript
+import type { AxiosError } from "axios";
+
+type ErrorBody = {
+  code?: string;
+};
+
+export const tokenOnlyApi = createApiClient({
+  baseURL: "https://api.example.com/v1",
+  configure: createAuthInterceptor({
+    getAccessToken: () => tokens.accessToken,
+
+    // Optional: only these 401s mean the login ended. A 401 for a feature
+    // the user can't access leaves them logged in. Default: any 401.
+    isUnauthorized: (error) => {
+      const { status, data } = (error as AxiosError<ErrorBody>).response ?? {};
+      return status === 401 && data?.code === "TOKEN_EXPIRED";
+    },
+
+    onUnauthorized: () => {
+      clearTokens();
+      window.location.assign("/login?session_expired=true");
+    },
+  }),
+});
+```
+
+Keep `skipAuth: true` (or `shouldSkipAuth`) on the login request, so a wrong password doesn't trigger a logout.
+
+### Cookie-based login
+
+If your server keeps the login in HTTP-only cookies, pass `cookieAuth: true`. No token is read or attached, because the browser sends the cookie. Set `withCredentials` if the API is on another origin. `refreshTokens` only has to renew the cookie and returns nothing:
+
+```typescript
+let cookieApi: ReturnType<typeof createApiClient>;
+
+cookieApi = createApiClient({
+  baseURL: "https://api.example.com/v1",
+  withCredentials: true,
+  configure: createAuthInterceptor({
+    cookieAuth: true,
+    refreshTokens: async () => {
+      await cookieApi.post("/auth/refresh", {}, { skipAuth: true });
+    },
+    onRefreshFailure: () => {
+      window.location.assign("/login?session_expired=true");
+    },
+  }),
+});
+```
+
+If the cookie can't be renewed, leave out `refreshTokens` and pass `onUnauthorized` to send the user to the login page, as in the token-only setup.
 
 ---
 

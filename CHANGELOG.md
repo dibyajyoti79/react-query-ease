@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.2.0
+
+### Breaking changes
+
+- **`api.post`, `api.put` and `api.patch` now take `(url, data, config)`, like Axios.** `data` and `config` are optional, so `api.post(url, body)` sends the body. The `(url, config)` form is gone. TypeScript does not flag an old call, so search for these and change them:
+
+  | Before | After |
+  | --- | --- |
+  | `api.post(url, { data: body })` | `api.post(url, body)` |
+  | `api.post(url, { data: body, ...config })` | `api.post(url, body, config)` |
+  | `api.post(url, config)` | `api.post(url, {}, config)` |
+
 ## 1.1.0
 
 ### Features

@@ -13,8 +13,7 @@ import {
 } from "@tanstack/react-query";
 import { createStream, StreamConfig, StreamController } from "./createStream";
 import { useStream, UseStreamOptions } from "./useStream";
-import { looksLikeRequestBody, splitOptions } from "./internal/splitOptions";
-import { devWarnOnce } from "./internal/devWarn";
+import { splitOptions } from "./internal/splitOptions";
 
 const normalizeKey = (key: QueryKey | string): QueryKey =>
   Array.isArray(key) ? key : [key];
@@ -118,18 +117,14 @@ export type RequestMethod = <T = unknown>(
 ) => Promise<T>;
 
 /**
- * Request helper with a body: `post`, `put`, `patch`. Accepts both forms:
- * - `(url, config)`: put the body in `config.data` (the 0.3.x form)
- * - `(url, data, config)`: the Axios form
+ * Request helper with a body: `post(url, data, config)`, and the same for
+ * `put` and `patch`. `data` and `config` are optional, as in Axios.
  */
-export type BodyRequestMethod = {
-  <T = unknown>(url: string, config?: AxiosRequestConfig): Promise<T>;
-  <T = unknown>(
-    url: string,
-    data: unknown,
-    config: AxiosRequestConfig | undefined
-  ): Promise<T>;
-};
+export type BodyRequestMethod = <T = unknown>(
+  url: string,
+  data?: unknown,
+  config?: AxiosRequestConfig
+) => Promise<T>;
 
 /**
  * The client `createApiClient` returns. Spelled out rather than inferred, so
@@ -174,24 +169,14 @@ const createRequestHelpers = (instance: AxiosInstance) => {
         method,
       });
 
-  const makeBodyMethod = (method: Method): BodyRequestMethod =>
-    (<T>(url: string, ...rest: unknown[]): Promise<T> => {
-      // Three arguments: the Axios form (url, data, config).
-      if (rest.length >= 2) {
-        const [data, config] = rest as [unknown, AxiosRequestConfig | undefined];
-        return request<T>({ ...config, data, url, method });
-      }
-
-      // Two arguments: (url, config), unchanged from 0.3.x.
-      const config = rest[0] as AxiosRequestConfig | undefined;
-      if (looksLikeRequestBody(config)) {
-        devWarnOnce(
-          `body-as-config-${method}`,
-          `api.${method.toLowerCase()}(url, config) takes a config object as its second argument, but it looks like a request body, so it will not be sent. Use api.${method.toLowerCase()}(url, { data }) or api.${method.toLowerCase()}(url, data, config).`
-        );
-      }
-      return request<T>({ ...config, url, method });
-    }) as BodyRequestMethod;
+  const makeBodyMethod =
+    (method: Method): BodyRequestMethod =>
+    <T>(
+      url: string,
+      data?: unknown,
+      config?: AxiosRequestConfig
+    ): Promise<T> =>
+      request<T>({ ...config, data, url, method });
 
   return {
     request,
