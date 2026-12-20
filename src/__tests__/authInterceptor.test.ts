@@ -246,4 +246,68 @@ describe("createAuthInterceptor", () => {
     expect(refreshTokens).toHaveBeenCalledTimes(1);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("more than once"));
   });
+
+  describe("without refreshTokens", () => {
+    it("calls onUnauthorized once for concurrent 401s and does not retry", async () => {
+      const { adapter, calls } = createMockAdapter(() => ({ status: 401 }));
+      const onUnauthorized = vi.fn();
+      const api = createApiClient({
+        adapter,
+        configure: createAuthInterceptor({
+          getAccessToken: () => "a",
+          onUnauthorized,
+        }),
+      });
+
+      const results = await Promise.allSettled([api.get("/a"), api.get("/b")]);
+
+      expect(results).toMatchObject([
+        { status: "rejected", reason: { response: { status: 401 } } },
+        { status: "rejected", reason: { response: { status: 401 } } },
+      ]);
+      expect(onUnauthorized).toHaveBeenCalledTimes(1);
+      expect(calls).toHaveLength(2);
+    });
+
+    it("ignores a 401 on a skipAuth request", async () => {
+      const { adapter } = createMockAdapter(() => ({ status: 401 }));
+      const onUnauthorized = vi.fn();
+      const api = createApiClient({
+        adapter,
+        configure: createAuthInterceptor({
+          getAccessToken: () => "a",
+          onUnauthorized,
+        }),
+      });
+
+      await expect(api.get("/login", { skipAuth: true })).rejects.toMatchObject({
+        response: { status: 401 },
+      });
+      expect(onUnauthorized).not.toHaveBeenCalled();
+    });
+
+    it("only calls onUnauthorized when isUnauthorized matches", async () => {
+      const { adapter } = createMockAdapter((config) => ({
+        status: 401,
+        data: { code: config.url === "/expired" ? "TOKEN_EXPIRED" : "NO_ACCESS" },
+      }));
+      const onUnauthorized = vi.fn();
+      const api = createApiClient({
+        adapter,
+        configure: createAuthInterceptor({
+          getAccessToken: () => "a",
+          isUnauthorized: (error) =>
+            (error.response?.data as { code?: string } | undefined)?.code ===
+            "TOKEN_EXPIRED",
+          onUnauthorized,
+        }),
+      });
+
+      await expect(api.get("/reports")).rejects.toThrow(/401/);
+      expect(onUnauthorized).not.toHaveBeenCalled();
+
+      await expect(api.get("/expired")).rejects.toThrow(/401/);
+      expect(onUnauthorized).toHaveBeenCalledTimes(1);
+    });
+  });
 });

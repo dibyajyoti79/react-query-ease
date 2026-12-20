@@ -68,12 +68,27 @@ export type AuthInterceptorOptions<
 > = {
   getAccessToken: () => MaybePromise<string | null | undefined>;
   getRefreshToken?: () => MaybePromise<string | null | undefined>;
-  refreshTokens: (context: RefreshContext) => Promise<TResult>;
+  /**
+   * Gets new tokens. Leave it out if the server issues only an access token:
+   * a `401` then calls `onUnauthorized` and the request fails with that error.
+   */
+  refreshTokens?: (context: RefreshContext) => Promise<TResult>;
   setTokens?: (tokens: TResult) => MaybePromise<void>;
   headerName?: string;
   formatToken?: (token: string) => string;
   shouldSkipAuth?: (config: InternalAxiosRequestConfig) => boolean;
   shouldRefresh?: (error: AxiosError) => boolean;
+  /**
+   * Used only without `refreshTokens`: whether this error means the login is no
+   * longer valid. Return `false` for a `401` that only denies access to a
+   * feature. Default: any `401`.
+   */
+  isUnauthorized?: (error: AxiosError) => boolean;
+  /**
+   * Used only without `refreshTokens`: runs when `isUnauthorized` matches, once
+   * for requests that fail at the same time. Use it for logout.
+   */
+  onUnauthorized?: (error: AxiosError) => MaybePromise<void>;
   onRefreshSuccess?: (tokens: TResult) => MaybePromise<void>;
   onRefreshFailure?: (error: unknown) => MaybePromise<void>;
   /**
@@ -133,16 +148,32 @@ export const createAuthInterceptor = <
   const {
     getAccessToken,
     getRefreshToken,
-    refreshTokens,
+    // Without a refresh function, every refresh fails with the request's error.
+    refreshTokens = ({ error }: RefreshContext) => Promise.reject(error),
     setTokens,
     headerName = "Authorization",
     formatToken = (token: string) => `Bearer ${token}`,
     shouldSkipAuth,
     shouldRefresh = defaultShouldRefresh,
+    isUnauthorized = defaultShouldRefresh,
+    onUnauthorized,
     onRefreshSuccess,
     onRefreshFailure,
     refreshTimeoutMs = DEFAULT_REFRESH_TIMEOUT_MS,
   } = options;
+
+  const canRefresh = !!options.refreshTokens;
+  const unusedOptions = canRefresh
+    ? (["isUnauthorized", "onUnauthorized"] as const)
+    : (["shouldRefresh", "onRefreshFailure"] as const);
+  for (const name of unusedOptions) {
+    if (options[name]) {
+      devWarnOnce(
+        `auth-unused-${name}`,
+        `createAuthInterceptor ignores ${name} ${canRefresh ? "when refreshTokens is set" : "without refreshTokens"}.`
+      );
+    }
+  }
 
   const isAuthSkipped = (config: InternalAxiosRequestConfig) =>
     config.skipAuth === true || !!shouldSkipAuth?.(config);
@@ -225,7 +256,11 @@ export const createAuthInterceptor = <
         return result;
       })()
         .catch(async (refreshError) => {
-          await onRefreshFailure?.(refreshError);
+          if (canRefresh) {
+            await onRefreshFailure?.(refreshError);
+          } else {
+            await onUnauthorized?.(error);
+          }
           throw refreshError;
         })
         .finally(() => {
@@ -258,7 +293,7 @@ export const createAuthInterceptor = <
           !config ||
           config.__isRetryRequest ||
           isAuthSkipped(config) ||
-          !shouldRefresh(error)
+          !(canRefresh ? shouldRefresh : isUnauthorized)(error)
         ) {
           throw error;
         }

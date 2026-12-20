@@ -308,6 +308,8 @@ export const secureApi = createApiClient({
 
 One interceptor = one token source = one shared refresh. Apply the same `createAuthInterceptor(...)` result to every client that uses the same tokens (for example, one client per backend service), and concurrent 401s across all of them trigger a single `refreshTokens` call. Clients with separate token sources should each get their own `createAuthInterceptor` call. The interceptor never reads or writes storage itself: tokens go through your `getAccessToken` / `getRefreshToken` / `refreshTokens` / `setTokens` callbacks, wherever they live.
 
+If your server issues only an access token, leave out `refreshTokens` and pass `onUnauthorized` to log the user out. If it also sends `401` when a user has no access to a feature, use `isUnauthorized` to tell the two apart.
+
 The shared refresh covers one page. It doesn't lock across browser tabs. If tabs share tokens, have the server accept a concurrent refresh for a short grace window, or coordinate inside `refreshTokens` (for example with `navigator.locks.request("auth-refresh", ...)`).
 If your refresh call goes through the same client, mark it with `skipAuth: true`. Otherwise its own 401 would wait on the refresh that is already running:
 

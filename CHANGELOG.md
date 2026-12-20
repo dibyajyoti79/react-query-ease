@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.0
+
+### Features
+
+- **`refreshTokens` is now optional.** For servers that issue only an access token, pass `onUnauthorized` to handle logout. `isUnauthorized` chooses which errors count (default: any `401`), so a `401` that only denies access to a feature can leave the user logged in.
+
 ## 1.0.1
 
 ### Bug fixes
