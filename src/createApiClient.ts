@@ -4,12 +4,14 @@ import {
   QueryFunction,
   QueryKey,
   UseMutationOptions,
+  UseMutationResult,
   UseQueryOptions,
+  UseQueryResult,
   useMutation,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { createStream, StreamConfig } from "./createStream";
+import { createStream, StreamConfig, StreamController } from "./createStream";
 import { useStream, UseStreamOptions } from "./useStream";
 import { looksLikeRequestBody, splitOptions } from "./internal/splitOptions";
 import { devWarnOnce } from "./internal/devWarn";
@@ -129,6 +131,33 @@ export type BodyRequestMethod = {
   ): Promise<T>;
 };
 
+/**
+ * The client `createApiClient` returns. Spelled out rather than inferred, so
+ * the built type declarations keep `TError = DefaultError` (your registered
+ * `defaultError`) instead of resolving it to `Error`.
+ */
+export type ApiClient = {
+  instance: AxiosInstance;
+  request: <T>(config: AxiosRequestConfig) => Promise<T>;
+  get: RequestMethod;
+  post: BodyRequestMethod;
+  put: BodyRequestMethod;
+  patch: BodyRequestMethod;
+  delete: RequestMethod;
+  stream: (config: StreamConfig) => Promise<StreamController>;
+  useStream: <TVariables = unknown>(
+    defaultConfig: UseStreamOptions
+  ) => ReturnType<typeof useStream<TVariables>>;
+  queryOptions: <TData = unknown, TError = DefaultError, TSelected = TData>(
+    args: ApiQueryArgs<TData, TError, TSelected>
+  ) => ApiQueryOptions<TData, TError, TSelected>;
+  useQuery: <TData = unknown, TError = DefaultError, TSelected = TData>(
+    args: ApiQueryArgs<TData, TError, TSelected>
+  ) => UseQueryResult<TSelected, TError>;
+  useMutation: <TData = unknown, TError = DefaultError, TVariables = void>(
+    args: ApiMutationArgs<TData, TError, TVariables>
+  ) => UseMutationResult<TData, TError, TVariables, unknown>;
+};
 
 const createRequestHelpers = (instance: AxiosInstance) => {
   const request = async <T>(config: AxiosRequestConfig): Promise<T> => {
@@ -174,7 +203,7 @@ const createRequestHelpers = (instance: AxiosInstance) => {
   };
 };
 
-export const createApiClient = (options: ApiClientOptions = {}) => {
+export const createApiClient = (options: ApiClientOptions = {}): ApiClient => {
   const {
     configure,
     paramsInKey: clientParamsInKey = true,

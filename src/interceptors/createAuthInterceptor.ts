@@ -61,20 +61,24 @@ type AuthRequestConfig = InternalAxiosRequestConfig & {
   __isRetryRequest?: boolean;
   /** The access token this request was sent with (null if none). */
   __sentAccessToken?: string | null;
+  /** How many refreshes had succeeded when this request was sent. */
+  __refreshCount?: number;
 };
 
-export type AuthInterceptorOptions<
-  TResult extends RefreshResult = RefreshResult,
-> = {
-  getAccessToken: () => MaybePromise<string | null | undefined>;
-  getRefreshToken?: () => MaybePromise<string | null | undefined>;
-  refreshTokens: (context: RefreshContext) => Promise<TResult>;
-  setTokens?: (tokens: TResult) => MaybePromise<void>;
-  headerName?: string;
-  formatToken?: (token: string) => string;
+type BaseAuthOptions = {
   shouldSkipAuth?: (config: InternalAxiosRequestConfig) => boolean;
   shouldRefresh?: (error: AxiosError) => boolean;
-  onRefreshSuccess?: (tokens: TResult) => MaybePromise<void>;
+  /**
+   * Used only without `refreshTokens`: whether this error means the login is no
+   * longer valid. Return `false` for a `401` that only denies access to a
+   * feature. Default: any `401`.
+   */
+  isUnauthorized?: (error: AxiosError) => boolean;
+  /**
+   * Used only without `refreshTokens`: runs when `isUnauthorized` matches, once
+   * for requests that fail at the same time. Use it for logout.
+   */
+  onUnauthorized?: (error: AxiosError) => MaybePromise<void>;
   onRefreshFailure?: (error: unknown) => MaybePromise<void>;
   /**
    * Reject a pending refresh after this many milliseconds, so requests
@@ -86,6 +90,42 @@ export type AuthInterceptorOptions<
    */
   refreshTimeoutMs?: number;
 };
+
+type TokenAuthOptions<TResult extends RefreshResult> = {
+  cookieAuth?: false;
+  getAccessToken: () => MaybePromise<string | null | undefined>;
+  getRefreshToken?: () => MaybePromise<string | null | undefined>;
+  /**
+   * Gets new tokens. Leave it out if the server issues only an access token:
+   * a `401` then calls `onUnauthorized` and the request fails with that error.
+   */
+  refreshTokens?: (context: RefreshContext) => Promise<TResult>;
+  setTokens?: (tokens: TResult) => MaybePromise<void>;
+  headerName?: string;
+  formatToken?: (token: string) => string;
+  onRefreshSuccess?: (tokens: TResult) => MaybePromise<void>;
+};
+
+type CookieAuthOptions = {
+  /**
+   * The login is kept in cookies the browser sends itself, so there are no
+   * tokens to read, store or attach. Set `withCredentials` on the client if
+   * the API is on another origin.
+   */
+  cookieAuth: true;
+  /** Renews the cookie. Resolve when done; reject if the login has ended. */
+  refreshTokens?: (context: RefreshContext) => Promise<void>;
+  onRefreshSuccess?: () => MaybePromise<void>;
+  getAccessToken?: never;
+  getRefreshToken?: never;
+  setTokens?: never;
+  headerName?: never;
+  formatToken?: never;
+};
+
+export type AuthInterceptorOptions<
+  TResult extends RefreshResult = RefreshResult,
+> = BaseAuthOptions & (TokenAuthOptions<TResult> | CookieAuthOptions);
 
 const DEFAULT_REFRESH_TIMEOUT_MS = 30_000;
 
@@ -130,19 +170,39 @@ export const createAuthInterceptor = <
 >(
   options: AuthInterceptorOptions<TResult>
 ) => {
+  const cookieAuth = options.cookieAuth === true;
+  // Cookie mode never reaches the token callbacks, so one type covers both.
   const {
-    getAccessToken,
+    getAccessToken: readAccessToken,
     getRefreshToken,
-    refreshTokens,
+    // Without a refresh function, every refresh fails with the request's error.
+    refreshTokens = ({ error }: RefreshContext) => Promise.reject(error),
     setTokens,
     headerName = "Authorization",
     formatToken = (token: string) => `Bearer ${token}`,
     shouldSkipAuth,
     shouldRefresh = defaultShouldRefresh,
+    isUnauthorized = defaultShouldRefresh,
+    onUnauthorized,
     onRefreshSuccess,
     onRefreshFailure,
     refreshTimeoutMs = DEFAULT_REFRESH_TIMEOUT_MS,
-  } = options;
+  } = options as BaseAuthOptions & TokenAuthOptions<TResult>;
+
+  const getAccessToken = cookieAuth ? () => null : readAccessToken;
+
+  const canRefresh = !!options.refreshTokens;
+  const unusedOptions = canRefresh
+    ? (["isUnauthorized", "onUnauthorized"] as const)
+    : (["shouldRefresh", "onRefreshFailure"] as const);
+  for (const name of unusedOptions) {
+    if (options[name]) {
+      devWarnOnce(
+        `auth-unused-${name}`,
+        `createAuthInterceptor ignores ${name} ${canRefresh ? "when refreshTokens is set" : "without refreshTokens"}.`
+      );
+    }
+  }
 
   const isAuthSkipped = (config: InternalAxiosRequestConfig) =>
     config.skipAuth === true || !!shouldSkipAuth?.(config);
@@ -152,6 +212,7 @@ export const createAuthInterceptor = <
   // concurrent refresh would reuse the refresh token and could revoke the
   // session.
   let refreshPromise: Promise<TResult> | null = null;
+  let refreshCount = 0;
 
   const attachAccessToken = async (
     config: InternalAxiosRequestConfig
@@ -160,6 +221,7 @@ export const createAuthInterceptor = <
       return config;
     }
 
+    (config as AuthRequestConfig).__refreshCount = refreshCount;
     const token = await resolveMaybePromise(getAccessToken());
     (config as AuthRequestConfig).__sentAccessToken = token || null;
     if (!token) {
@@ -214,18 +276,23 @@ export const createAuthInterceptor = <
         const result = await withTimeout(pending, refreshTimeoutMs, () =>
           keepLateResult(pending, context)
         );
-        if (!result?.accessToken) {
+        if (!cookieAuth && !result?.accessToken) {
           throw new Error(
             "Auth interceptor: refreshTokens resolved without an access token"
           );
         }
 
+        refreshCount++;
         await setTokens?.(result);
         await onRefreshSuccess?.(result);
         return result;
       })()
         .catch(async (refreshError) => {
-          await onRefreshFailure?.(refreshError);
+          if (canRefresh) {
+            await onRefreshFailure?.(refreshError);
+          } else {
+            await onUnauthorized?.(error);
+          }
           throw refreshError;
         })
         .finally(() => {
@@ -258,27 +325,39 @@ export const createAuthInterceptor = <
           !config ||
           config.__isRetryRequest ||
           isAuthSkipped(config) ||
-          !shouldRefresh(error)
+          !(canRefresh ? shouldRefresh : isUnauthorized)(error)
         ) {
           throw error;
         }
 
         config.__isRetryRequest = true;
 
-        // Stale 401: the request went out with a token that has since been
-        // replaced (a refresh started by another request, on this or any other
+        // Stale 401: the request went out with a token (or, with cookieAuth, a
+        // cookie) that has since been replaced (a refresh started by another request, on this or any other
         // instance using this interceptor, finished first). Retry with the
         // current token instead of refreshing again, which would needlessly
         // spend a rotating refresh token.
         if (!refreshPromise) {
           const currentToken = await resolveMaybePromise(getAccessToken());
-          if (currentToken && currentToken !== config.__sentAccessToken) {
+          const isStale = cookieAuth
+            ? config.__refreshCount !== refreshCount
+            : currentToken && currentToken !== config.__sentAccessToken;
+          if (isStale) {
             return instance.request(config);
           }
         }
 
+        // Nothing to refresh: share one onUnauthorized call between requests
+        // that fail together, but reject each with its own error.
+        if (!canRefresh) {
+          await queueRefresh(error).catch(() => {});
+          throw error;
+        }
+
         const tokens = await queueRefresh(error);
-        ensureHeaders(config, headerName, formatToken(tokens.accessToken));
+        if (!cookieAuth) {
+          ensureHeaders(config, headerName, formatToken(tokens.accessToken));
+        }
         return instance.request(config);
       }
     );

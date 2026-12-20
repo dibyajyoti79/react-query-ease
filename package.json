@@ -1,6 +1,6 @@
 {
   "name": "react-query-ease",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "description": "Typed Axios + TanStack React Query API clients in a few lines — useQuery/useMutation hooks, auto cache invalidation, single-flight token refresh, and streaming (SSE/LLM) hooks for React and Next.js.",
   "keywords": [
     "react",
@@ -66,7 +66,8 @@
     "test": "vitest run",
     "lint": "oxlint",
     "prepublishOnly": "npm run build",
-    "typecheck": "tsc --noEmit -p . && tsc --noEmit -p type-tests"
+    "typecheck": "tsc --noEmit -p . && tsc --noEmit -p type-tests",
+    "typecheck:dist": "tsc --noEmit -p type-tests/tsconfig.dist.json"
   },
   "peerDependencies": {
     "@tanstack/react-query": "^5.0.0",

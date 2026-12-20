@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.1.0
+
+### Features
+
+- **Cookie auth.** Pass `cookieAuth: true` when the login is kept in cookies. `getAccessToken` is not needed, no `Authorization` header is added, and `refreshTokens` can resolve without a token, so no placeholder value is needed.
+- **`refreshTokens` is now optional.** For servers that issue only an access token, pass `onUnauthorized` to handle logout. `isUnauthorized` chooses which errors count (default: any `401`), so a `401` that only denies access to a feature can leave the user logged in.
+
+### Bug fixes
+
+- **Registering `defaultError` now works in the published types.** Since 1.0.0, the built type declarations resolved `TError` to `Error`, so `declare module "@tanstack/react-query" { interface Register { defaultError: AxiosError } }` had no effect on `api.useQuery`, `api.useMutation` and `api.queryOptions`. They now use your registered type, as documented. The client's type is exported as `ApiClient`.
+
 ## 1.0.1
 
 ### Bug fixes

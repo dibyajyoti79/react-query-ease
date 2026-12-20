@@ -1,5 +1,6 @@
 export {
   createApiClient,
+  type ApiClient,
   type ApiClientOptions,
   type RequestMethod,
   type BodyRequestMethod,
